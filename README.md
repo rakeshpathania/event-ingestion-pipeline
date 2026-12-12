@@ -8,6 +8,12 @@ Built with **NestJS, BullMQ, Redis and PostgreSQL**, with **Prometheus and Grafa
 
 It is the kind of pipeline that sits behind analytics, activity tracking or audit logging: clients fire events and forget, and the system has to absorb bursts, survive bad input and database outages, and tell you what it is doing.
 
+## Live demo
+
+**Link coming soon.** Once it's deployed, the demo URL opens a page with copy-paste examples, and the public demo key is `demo-public-key`.
+
+It runs on free hosting, so it sleeps when idle and the first request can take up to a minute. To keep within one free instance, the demo runs the worker inside the API process (`RUN_WORKER_IN_API=true`) and has much lower rate limits than the defaults.
+
 ## Architecture
 
 ```mermaid
@@ -83,6 +89,7 @@ All endpoints except `/health` and `/metrics` need an `x-api-key` header.
 | `POST` | `/dlq/:id/replay` | Put one event back on the main queue. |
 | `POST` | `/dlq/replay` | Replay everything in the DLQ. |
 | `DELETE` | `/dlq/:id` | Drop a dead-lettered event. |
+| `GET` | `/` | Demo page with copy-paste examples (no key needed). |
 | `GET` | `/health` | Postgres and Redis status (`503` if either is down). |
 | `GET` | `/metrics` | Prometheus metrics. |
 
@@ -108,6 +115,24 @@ Measured on a single 4 vCPU / 16 GB machine running everything (API, one worker,
 | Worker | ~4,000 events/s stored by one worker process |
 
 Pushing well past that makes the protections visible: an earlier run at ~10k events/s got `429`s from the rate limiter and `503`s from backpressure while the worker kept a steady pace, rather than Redis filling up. Numbers on your machine will differ; run it and watch the dashboard.
+
+## Deploy your own demo
+
+The repo includes a [Render Blueprint](render.yaml) for a free deployment: one web service and a free Key Value (Redis) instance on Render, and a free Postgres database on [Neon](https://neon.com).
+
+1. On Neon, create a project (region AWS US East to match the Blueprint). Copy its connection string with **connection pooling turned off**; the migration runner holds a session-level advisory lock, which a transaction pooler can't keep.
+2. On Render, choose **New > Blueprint**, connect this repository and paste the Neon string as `DATABASE_URL` when asked.
+3. Render builds the Dockerfile, runs the migrations and starts the API with the worker in the same process. `/health` reports Postgres and Redis.
+
+| Variable | Demo value | Why |
+| --- | --- | --- |
+| `RUN_WORKER_IN_API` | `true` | Free instances can't run a separate background worker. |
+| `API_KEYS`, `DEMO_API_KEY` | `demo-public-key` | A public key, shown on the demo page. |
+| `WORKER_CONCURRENCY` | `20` | Fits a 512 MB instance and a small database. |
+| `RATE_LIMIT_CAPACITY`, `RATE_LIMIT_REFILL_PER_SEC` | `60`, `5` | Low enough that visitors can see a `429`. |
+| `MAX_BATCH_SIZE`, `MAX_QUEUE_DEPTH` | `50`, `5000` | Keeps the free Redis (in-memory only) small. |
+
+The Key Value instance is named `demo-redis`, and the [redis-rate-limit](https://github.com/rakeshpathania/redis-rate-limit) demo uses the same one, so deploy this Blueprint first.
 
 ## Development
 

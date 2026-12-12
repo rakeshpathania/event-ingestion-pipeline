@@ -1,0 +1,49 @@
+# Render Blueprint for a free live demo: one web service running the API and the worker
+# in one process, plus a free Key Value (Redis) instance. Postgres comes from Neon's
+# free plan (Render's free Postgres expires after 30 days). See "Deploy your own demo"
+# in the README.
+services:
+  # Shared by the redis-rate-limit demo too, so deploy this Blueprint first.
+  - type: keyvalue
+    name: demo-redis
+    plan: free
+    region: virginia
+    maxmemoryPolicy: noeviction # BullMQ must never have its keys evicted
+    ipAllowList: [] # reachable only from services in this Render workspace
+
+  - type: web
+    name: event-ingestion-pipeline
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./Dockerfile
+    # Free instances have no pre-deploy step, so migrations run before the API starts.
+    # They are idempotent and take an advisory lock.
+    dockerCommand: sh -c "node dist/database/migrate.js && node dist/main.js"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Neon connection string (direct, not pooled), with ?sslmode=require
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: demo-redis
+          property: connectionString
+      - key: DEMO_API_KEY
+        value: demo-public-key # shown on the demo page; anyone can use it
+      - key: API_KEYS
+        value: demo-public-key
+      - key: RUN_WORKER_IN_API
+        value: "true"
+      # Sized for a 512 MB free instance and a free Neon database.
+      - key: WORKER_CONCURRENCY
+        value: "20"
+      - key: RATE_LIMIT_CAPACITY
+        value: "60"
+      - key: RATE_LIMIT_REFILL_PER_SEC
+        value: "5"
+      - key: MAX_BATCH_SIZE
+        value: "50"
+      - key: MAX_QUEUE_DEPTH
+        value: "5000"
